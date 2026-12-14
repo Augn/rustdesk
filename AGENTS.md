@@ -193,9 +193,19 @@ A refactor added to cover a corner case rarely converges. Each new counter, time
 * If the test diff is more than twice the fix, cut it back to the tests that pin the reported behavior. A state that needs long setup to reach is usually too rare to fix.
 * When the number of tests needed to describe the behavior keeps growing, the implementation is too complex: simplify it instead of adding tests.
 * Dart tests go in `flutter/test/*_test.dart`, nowhere else: CI runs `flutter test` over that directory and nothing outside it. It runs on the VM, so a `@TestOn('browser')` suite runs in no CI job.
-* Rust unit tests go in a `#[cfg(test)]` module beside the code. CI runs `cargo test --workspace` with the default features on x86_64 Linux, `cargo test --lib` on the root package with the release feature set on macOS and Windows plus `-p clipboard` there, and on Linux the `drm` test modules by name plus the `clipboard` package with `unix-file-copy-paste`. On macOS and Windows, a platform-gated test in another workspace crate runs only if that platform's job names the crate with `-p`. Gate a test module on a feature or `target_os` only when the code under test is gated; a pure helper that only a gated path calls gets `#[cfg(any(feature = "...", test))]`, so its tests run everywhere.
-* A test behind a feature that no CI build enables needs a `cargo test` line in `.github/workflows/flutter-build.yml` that names it. In the Linux drm job, wrap it in `run_drm_tests` so a filter that matches nothing fails instead of passing.
+* Rust unit tests go in a `#[cfg(test)]` module beside the code. CI runs `cargo test --workspace` with the default features on x86_64 Linux, `cargo test --lib` on the root package with the release feature set on macOS and Windows plus `-p clipboard` there, and on x86_64 Linux also the root package with `drm,drm-wake`, `scrap` with `drm` and `clipboard` with `unix-file-copy-paste`. On macOS and Windows, a platform-gated test in another workspace crate runs only if that platform's job names the crate with `-p`. Gate a test module on a feature or `target_os` only when the code under test is gated; a pure helper that only a gated path calls gets `#[cfg(any(feature = "...", test))]`, so its tests run everywhere.
+* A test behind a feature that no CI build enables needs a `cargo test` line that names it in a CI workflow, such as the Linux one in `.github/workflows/ci.yml`.
 * Web core tests are `flutter/web/js/src/*.test.ts`, run by jest in that repository's own CI.
+
+## End-to-end tests on a platform you do not have
+
+* A missing local Windows, macOS or Linux machine is no reason to skip an end-to-end test or to hand it back to the author: run it on a GitHub-hosted runner (`windows-2022`, `windows-11-arm`, `macos-latest`, `ubuntu-24.04`).
+* Start the workflow with a `push` to a throwaway branch (`workflow_dispatch` only sees workflows on the default branch), and delete the branch afterwards.
+* Test the PR's CI artifact, or a build made in the workflow, and record the commit, runner image and result in the PR.
+* Peers need no rendezvous server: before the first start, write `password` in `RustDesk.toml` and `direct-server = 'Y'`, `custom-rendezvous-server = '127.0.0.1'` in `RustDesk2.toml`, then connect to `127.0.0.1:21118` with `--connect ... --password <pw>` or a small protocol client.
+* Script any step that waits for a person, such as UAC, and say so in the PR. On `windows-2022` the job is a full administrator and UAC asks nothing; for a standard or split-token user, create one with `New-LocalUser` and start the app with `CreateProcessWithLogonW`.
+* Logs and artifacts of this repository are public: use throwaway accounts and passwords, print no IDs or tokens, and encrypt anything you take out.
+* Put PR screenshots in a secret gist (`gh gist create` without `--public`, then push the PNGs with git, since it takes no binary files) and embed them by their `gist.githubusercontent.com/<user>/<id>/raw/<sha>/<file>` URL.
 
 ## Reviewing a PR
 
