@@ -18,6 +18,7 @@ concurrency:
 jobs:
   check:
     if: >-
+      github.repository == 'rustdesk/rustdesk' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.user.type != 'Bot' &&
       !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)

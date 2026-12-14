@@ -4394,6 +4394,9 @@ class FFI {
   /// Close the remote session.
   Future<void> close({bool closeSession = true}) async {
     closed = true;
+    if (closeSession && inputModel.extremeColorTestMode.value) {
+      await inputModel.toggleExtremeColorTest();
+    }
     if (isWeb) {
       platformFFI.clearVideoFrameCallback();
     }

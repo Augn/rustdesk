@@ -3528,7 +3528,14 @@ mod tests {
         let host = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move {
             if let Ok((stream, addr)) = listener.accept().await {
-                serve(hbb_common::tcp::FramedStream::from(stream, addr)).await;
+                let mut stream = hbb_common::tcp::FramedStream::from(stream, addr);
+                let request = stream.next_timeout(3000).await.unwrap().unwrap();
+                let request = RendezvousMessage::parse_from_bytes(&request).unwrap();
+                assert_eq!(
+                    request.union,
+                    Some(rendezvous_message::Union::KeyExchange(KeyExchange::default()))
+                );
+                serve(stream).await;
             }
         });
         host

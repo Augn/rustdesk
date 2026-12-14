@@ -147,8 +147,8 @@ customImageQualityWidget(
                     onChanged: setFps == null
                         ? null
                         : (double value) async {
-                            fpsValue.value = value;
-                            debouncerFps.value = value;
+                            fpsValue.value = value.roundToDouble();
+                            debouncerFps.value = fpsValue.value;
                           },
                   ),
                 ),

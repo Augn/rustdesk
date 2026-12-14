@@ -233,7 +233,12 @@ pub fn core_main() -> Option<CoreMainAction> {
             hbb_common::config::PeerConfig::preload_peers();
             // 仅当程序已正式安装时，才尝试启动服务
             // 未安装时不自动安装服务（便携模式/开发模式）
-            if crate::platform::is_installed() && !crate::platform::is_self_service_running() {
+            if !no_server
+                && config::Config::get_option("stop-service") != "Y"
+                && crate::platform::is_installed()
+                && !crate::platform::is_self_service_running()
+                && crate::platform::is_installed_daemon()
+            {
                 log::info!("Service not running, attempting to start service on Windows...");
                 if let Err(e) = crate::platform::start_service() {
                     log::error!("Failed to start service: {}", e);

@@ -1882,25 +1882,49 @@ pub fn run_before_uninstall() -> ResultType<()> {
     run_cmds(get_before_uninstall(true)?, true, "before_install")
 }
 
+// The branded client and other RustDesk installations share the rustdesk.exe image name.
+fn installed_client_pids(exe: &str, include_self: bool) -> Vec<Pid> {
+    let mut system = System::new();
+    system.refresh_processes();
+    let current = get_current_pid();
+    system
+        .processes()
+        .iter()
+        .filter_map(|(&pid, process)| {
+            let path = process.exe().to_str()?;
+            ((include_self || pid.as_u32() != current) && path.eq_ignore_ascii_case(exe))
+                .then_some(pid)
+        })
+        .collect()
+}
+
+fn stop_installed_clients(pids: &[Pid]) -> String {
+    pids.iter()
+        .map(|pid| {
+            format!(
+                "taskkill /F /PID {} /FI \"IMAGENAME eq rustdesk.exe\"",
+                pid.as_u32()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
 fn get_before_uninstall(kill_self: bool) -> ResultType<String> {
     let app_name = crate::get_app_name();
     let (_, _, _, exe) = get_install_info();
     let remove_service = service_control_command("remove", &exe, false)?;
     let ext = app_name.to_lowercase();
-    let filter = if kill_self {
-        "".to_string()
-    } else {
-        format!(" /FI \"PID ne {}\"", get_current_pid())
-    };
+    let stop_clients = stop_installed_clients(&installed_client_pids(&exe, kill_self));
     Ok(format!(
         "
     chcp 65001
     {remove_service}
     taskkill /F /IM {broker_exe}
-    taskkill /F /IM {app_name}.exe{filter}
+    {stop_clients}
     timeout /t 1 /nobreak > nul
     taskkill /F /IM {broker_exe} 2>nul
-    taskkill /F /IM {app_name}.exe{filter} 2>nul
+    {stop_clients}
     reg delete HKEY_CLASSES_ROOT\\.{ext} /f
     reg delete HKEY_CLASSES_ROOT\\{ext} /f
     netsh advfirewall firewall delete rule name=\"{app_name} Service\"
@@ -3440,8 +3464,8 @@ pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
             }
         }
     }
-    let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let (_, _, _, exe) = get_install_info();
+    let stop_clients = stop_installed_clients(&installed_client_pids(&exe, false));
     let remove_service = match service_control_command("remove", &exe, false) {
         Ok(commands) => commands,
         Err(err) => {
@@ -3456,7 +3480,7 @@ pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
     {remove_service}
     if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
     taskkill /F /IM {broker_exe}
-    taskkill /F /IM {app_name}.exe{filter}
+    {stop_clients}
     ",
         app_name = crate::get_app_name(),
         broker_exe = WIN_TOPMOST_INJECTED_PROCESS_EXE,
@@ -3487,11 +3511,11 @@ fn get_install_service_commands(path: &str, exe: &str) -> ResultType<InstallComm
     }
     let (tray_shortcut_commands, tray_shortcut_file) =
         staged_tray_shortcut_commands(&app_name, exe, shortcut_icon_location.as_deref())?;
-    let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
+    let stop_clients = stop_installed_clients(&installed_client_pids(exe, false));
     let script = format!(
         "
 chcp 65001
-taskkill /F /IM {app_name}.exe{filter}
+{stop_clients}
 {tray_shortcut_commands}
 copy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\\"
 {import_config}
@@ -3590,16 +3614,18 @@ pub fn update_me(debug: bool) -> ResultType<()> {
         .to_string();
     // These PID queries can return no results when command lines are not
     // accessible (for example across elevation or process architectures).
-    // The image-name taskkill below remains the reliable update fallback.
-    let main_window_pids =
+    let installed_pids = installed_client_pids(&exe, false);
+    let mut main_window_pids =
         crate::platform::get_pids_of_process_with_args::<_, &str>(&app_exe_name, &[]);
+    main_window_pids.retain(|pid| installed_pids.contains(pid));
     let main_window_sessions = main_window_pids
         .iter()
         .map(|pid| get_session_id_of_process(pid.as_u32()))
         .flatten()
         .collect::<Vec<_>>();
     kill_process_by_pids(&app_exe_name, main_window_pids)?;
-    let tray_pids = crate::platform::get_pids_of_process_with_args(&app_exe_name, &["--tray"]);
+    let mut tray_pids = crate::platform::get_pids_of_process_with_args(&app_exe_name, &["--tray"]);
+    tray_pids.retain(|pid| installed_pids.contains(pid));
     let tray_sessions = tray_pids
         .iter()
         .map(|pid| get_session_id_of_process(pid.as_u32()))
@@ -3682,7 +3708,7 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         format!("{}{}", reg_cmd_main, reg_cmd_msi)
     };
 
-    let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
+    let stop_clients = stop_installed_clients(&installed_pids);
     let restore_service_cmd = if is_service_running {
         format!("sc start {}", &app_name)
     } else {
@@ -3717,7 +3743,7 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         "
 chcp 65001
 sc stop {app_name}
-taskkill /F /IM {app_exe_name}{filter}
+{stop_clients}
 {reg_cmd}
 {copy_exe}
 {rename_exe}
@@ -5064,6 +5090,16 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_targets_only_the_installed_copy_and_respects_self_exclusion() {
+        let exe = std::env::current_exe().unwrap();
+        let pid = Pid::from(get_current_pid() as usize);
+        let other = exe.with_file_name("other").join(exe.file_name().unwrap());
+        assert!(installed_client_pids(exe.to_str().unwrap(), true).contains(&pid));
+        assert!(!installed_client_pids(exe.to_str().unwrap(), false).contains(&pid));
+        assert!(!installed_client_pids(other.to_str().unwrap(), true).contains(&pid));
+    }
 
     #[test]
     fn vbs_files_use_utf16le_with_bom_and_crlf() {
